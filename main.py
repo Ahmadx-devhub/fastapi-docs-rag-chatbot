@@ -18,8 +18,6 @@ from langchain_classic.chains.combine_documents import (
     create_stuff_documents_chain
 )
 
-
-
 load_dotenv()
 
 os.environ.setdefault(
@@ -34,10 +32,7 @@ if not groq_api_key:
         "GROQ_API_KEY not found. Check your .env file."
     )
 
-
-
 print("\nInitializing Groq LLM...")
-
 
 llm = ChatGroq(
     groq_api_key=groq_api_key,
@@ -46,43 +41,7 @@ llm = ChatGroq(
     temperature=0.2
 )
 
-
 print("Groq LLM initialized!")
-
-
-
-
-print("\nLoading FastAPI documentation...")
-
-urls = [
-    "https://fastapi.tiangolo.com/tutorial/first-steps/",
-    "https://fastapi.tiangolo.com/tutorial/path-params/",
-    "https://fastapi.tiangolo.com/tutorial/query-params/",
-    "https://fastapi.tiangolo.com/tutorial/body/",
-]
-
-loader = WebBaseLoader(
-    web_paths=tuple(urls)
-)
-
-docs = loader.load()
-
-print("Total Documents Loaded:", len(docs))
-
-
-
-print("\nSplitting documents...")
-
-text_splitter = RecursiveCharacterTextSplitter(
-    chunk_size=1000,
-    chunk_overlap=200
-)
-
-splits = text_splitter.split_documents(docs)
-
-print("Total Chunks Created:", len(splits))
-
-
 
 print("\nLoading HuggingFace embedding model...")
 
@@ -92,7 +51,6 @@ embeddings = HuggingFaceEmbeddings(
 
 print("Embedding model loaded!")
 
-
 print("\nConnecting to ChromaDB...")
 
 vector_store = Chroma(
@@ -101,33 +59,25 @@ vector_store = Chroma(
     persist_directory="./chroma_db"
 )
 
-
-if vector_store._collection.count() == 0:
-
-    print("ChromaDB is empty. Adding documents...")
-
-    vector_store.add_documents(splits)
-
-    print("Documents added successfully!")
-
-else:
-
-    print(
-        "Existing ChromaDB collection found:",
-        vector_store._collection.count(),
-        "chunks"
-    )
+if not vector_store.get(limit=1, include=[])["ids"]:
+    urls = [f"https://fastapi.tiangolo.com/tutorial/{name}/"
+            for name in ("first-steps", "path-params", "query-params", "body")]
+    docs = WebBaseLoader(web_paths=tuple(urls), requests_kwargs={"timeout": 20},
+                         raise_for_status=True).load()
+    splits = RecursiveCharacterTextSplitter(
+        chunk_size=1000, chunk_overlap=200
+    ).split_documents(docs)
+    if not splits:
+        raise RuntimeError("No readable documentation found")
+    vector_store.add_documents(splits, ids=[f"tutorial-{i}" for i in range(len(splits))])
 
 print("ChromaDB ready!")
-
 
 retriever = vector_store.as_retriever(
     search_kwargs={"k": 3}
 )
 
 print("Retriever created!")
-
-
 
 contextualize_q_prompt = ChatPromptTemplate.from_messages([
 
@@ -152,8 +102,6 @@ contextualize_q_prompt = ChatPromptTemplate.from_messages([
 
 ])
 
-
-
 history_aware_retriever = create_history_aware_retriever(
     llm,
     retriever,
@@ -161,8 +109,6 @@ history_aware_retriever = create_history_aware_retriever(
 )
 
 print("History-aware retriever created!")
-
-
 
 qa_prompt = ChatPromptTemplate.from_messages([
 
@@ -200,8 +146,6 @@ qa_prompt = ChatPromptTemplate.from_messages([
 
 print("QA Prompt created!")
 
-
-
 question_answer_chain = create_stuff_documents_chain(
     llm,
     qa_prompt
@@ -209,16 +153,12 @@ question_answer_chain = create_stuff_documents_chain(
 
 print("Question Answering Chain created!")
 
-
-
-
 rag_chain = create_retrieval_chain(
     history_aware_retriever,
     question_answer_chain
 )
 
 print("Conversational RAG Chain created successfully!")
-
 
 chat_history = []
 
@@ -230,16 +170,23 @@ print("Type 'exit' to stop.")
 print("Type 'clear' to clear conversation history.")
 print("========================================\n")
 
-
-
 while True:
 
-    question = input("You: ").strip()
+    try:
+        question = input("You: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        break
 
    
     if question.lower() in ["exit", "quit"]:
         print("\nChatbot stopped. Goodbye!")
         break
+
+    if question.lower().startswith("/search "):
+        term = question[8:].strip()
+        for doc in vector_store.similarity_search(term, k=3):
+            print(doc.metadata.get("source", "Unknown"), doc.page_content[:240])
+        continue
 
     if question.lower() == "clear":
 
@@ -296,10 +243,10 @@ while True:
             AIMessage(content=answer)
         )
 
+        del chat_history[:-12]
         print("\n" + "=" * 60 + "\n")
 
-    except Exception as e:
-
-        print("\nSomething went wrong:", e)
+    except Exception:
+        print("\nRequest failed. Check the connection and provider settings.")
 
         print("Please try asking your question again.\n")

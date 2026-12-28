@@ -1,0 +1,10 @@
+python-dotenv
+beautifulsoup4
+langchain-classic
+langchain-community
+langchain-text-splitters
+langchain-huggingface
+sentence-transformers
+langchain-chroma
+langchain-groq
+langchain-core
